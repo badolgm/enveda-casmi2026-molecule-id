@@ -36,6 +36,22 @@ class DataPaths(BaseModel):
         return self.root / "processed"
 
     @property
+    def raw_dataset_dir(self) -> Path:
+        return self.raw_dir / "enveda-CASMI26-molecule-id-mass-spectra"
+
+    @property
+    def train_parquet(self) -> Path:
+        return self.raw_dataset_dir / "train.parquet"
+
+    @property
+    def test_parquet(self) -> Path:
+        return self.raw_dataset_dir / "test.parquet"
+
+    @property
+    def sample_submission_csv(self) -> Path:
+        return self.raw_dataset_dir / "sample_submission.csv"
+
+    @property
     def spectra_parquet(self) -> Path:
         return self.raw_dir / "spectra.parquet"
 

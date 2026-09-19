@@ -19,10 +19,15 @@ class ServiceContainer:
         self.settings = app_settings or settings
         self.candidate_repository = InMemoryCandidateRepository()
         self.spectrum_repository = InMemorySpectrumRepository()
+        train_parquet = self.settings.data.train_parquet
+        spectral_parquet = train_parquet if train_parquet.is_file() else None
         self.strategies = build_strategy_registry(
             self.candidate_repository,
             tolerance_ppm=self.settings.engine.mz_tolerance_ppm,
             score_decay=self.settings.engine.candidate_score_decay,
+            spectral_reference_repository=self.spectrum_repository,
+            spectral_train_parquet=spectral_parquet,
+            spectral_match_ppm=self.settings.engine.mz_tolerance_ppm,
         )
         self.predict_use_case = PredictMoleculeUseCase(
             spectrum_repository=self.spectrum_repository,

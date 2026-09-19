@@ -2,6 +2,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
+# Strict CPK scientific palette keyed by atomic number (RDKit setAtomPalette):
+# the carbon backbone and all bonds render in crisp slate white, heteroatoms in
+# vivid convention colors that pop on the dark-navy glass canvas below.
+DRAW_BACKGROUND_RGB = (0.059, 0.090, 0.165)
+ELEMENT_PALETTE: dict[int, tuple[float, float, float]] = {
+    6: (0.886, 0.910, 0.941),  # C   #e2e8f0 slate white
+    8: (1.0, 0.0, 0.498),  # O   #ff007f magenta
+    7: (0.0, 0.953, 1.0),  # N   #00f3ff cyan
+    16: (0.918, 0.702, 0.031),  # S   #eab308 scientific yellow
+    17: (0.133, 0.773, 0.369),  # Cl  #22c55e halogen green
+    9: (0.639, 0.902, 0.208),  # F   #a3e635 lime green
+    15: (0.976, 0.451, 0.086),  # P   #f97316 vivid orange
+    35: (1.0, 0.549, 0.0),  # Br  #ff8c00 bright orange
+}
+
 
 class RdkitUnavailableError(RuntimeError):
     """Raised when RDKit is required but not installed."""
@@ -79,6 +94,11 @@ class RDKitAdapter:
         """Render a 2D structure image (PNG bytes) for the dashboard and API."""
         molecule = self._mol(smiles)
         drawer = self.rdkit["Draw"].rdMolDraw2D.MolDraw2DCairo(self._draw_width, self._draw_height)
+        options = drawer.drawOptions()
+        options.setBackgroundColour(DRAW_BACKGROUND_RGB)
+        options.setAtomPalette(ELEMENT_PALETTE)
+        options.bondLineWidth = 2
+        options.padding = 0.08
         drawer.DrawMolecule(molecule)
         drawer.FinishDrawing()
         return drawer.GetDrawingText()

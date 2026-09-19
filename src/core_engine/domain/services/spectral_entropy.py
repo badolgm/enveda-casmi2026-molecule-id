@@ -69,8 +69,8 @@ def entropy_similarity(
     if not matched:
         return 0.0
 
-    query_map = {id(peak): value for peak, value in zip(query, query_t)}
-    reference_map = {id(peak): value for peak, value in zip(reference, reference_t)}
+    query_map = {id(peak): value[1] for peak, value in zip(query, query_t)}
+    reference_map = {id(peak): value[1] for peak, value in zip(reference, reference_t)}
 
     dot = 0.0
     reference_norm = math.sqrt(sum(value * value for _, value in reference_t))
