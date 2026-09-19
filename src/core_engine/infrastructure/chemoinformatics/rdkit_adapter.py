@@ -50,14 +50,25 @@ class RDKitAdapter:
     def _import_rdkit(self):
         if self._rdkit is None:
             try:
-                from rdkit import Chem
-                from rdkit.Chem import Draw, Descriptors, rdMolDescriptors
+                from rdkit import Chem, DataStructs
+                from rdkit.Chem import (
+                    AllChem,
+                    Draw,
+                    Descriptors,
+                    MACCSkeys,
+                    rdFingerprintGenerator,
+                    rdMolDescriptors,
+                )
                 from rdkit.Chem.rdmolfiles import MolFromSmiles
 
                 self._rdkit = {
                     "Chem": Chem,
+                    "DataStructs": DataStructs,
+                    "AllChem": AllChem,
                     "Draw": Draw,
                     "Descriptors": Descriptors,
+                    "MACCSkeys": MACCSkeys,
+                    "rdFingerprintGenerator": rdFingerprintGenerator,
                     "rdMolDescriptors": rdMolDescriptors,
                     "MolFromSmiles": MolFromSmiles,
                 }
@@ -89,6 +100,51 @@ class RDKitAdapter:
     def inchikey(self, smiles: str) -> str:
         """Standard InChIKey of the molecule."""
         return self.rdkit["Chem"].MolToInchiKey(self._mol(smiles))
+
+    def smiles_to_morgan_fp(self, smiles: str, *, radius: int = 2, n_bits: int = 2048):
+        """Morgan (ECFP) fingerprint as an RDKit ``ExplicitBitVect``.
+
+        Radius-2 ECFP over 2048 bits is the standard structural encoding for
+        Tanimoto-based library retrieval.
+        """
+        molecule = self._mol(smiles)
+        generator = self.rdkit["rdFingerprintGenerator"].GetMorganGenerator(
+            radius=radius, fpSize=n_bits
+        )
+        return generator.GetFingerprint(molecule)
+
+    def smiles_to_maccs_keys(self, smiles: str):
+        """MACCS structural keys fingerprint (167 bits)."""
+        return self.rdkit["MACCSkeys"].GenMACCSKeys(self._mol(smiles))
+
+    def morgan_bit_set(self, smiles: str, *, radius: int = 2, n_bits: int = 2048) -> set[int]:
+        """Set of on-bits for a Morgan fingerprint (low-memory voting form)."""
+        fingerprint = self.smiles_to_morgan_fp(smiles, radius=radius, n_bits=n_bits)
+        return set(fingerprint.GetOnBits())
+
+    def explicit_bit_vect(self, bits: set[int] | frozenset[int] | list[int], *, n_bits: int = 2048):
+        """Rebuild an ``ExplicitBitVect`` from an on-bit set (for vectorized scoring)."""
+        fingerprint = self.rdkit["DataStructs"].ExplicitBitVect(n_bits)
+        for bit in bits:
+            if 0 <= int(bit) < n_bits:
+                fingerprint.SetBit(int(bit))
+        return fingerprint
+
+    def tanimoto_similarity(self, fp_a, fp_b) -> float:
+        """Tanimoto similarity in ``[0, 1]`` between two RDKit fingerprints."""
+        return float(self.rdkit["DataStructs"].TanimotoSimilarity(fp_a, fp_b))
+
+    def tanimoto_similarities(self, query_fp, fingerprints) -> list[float]:
+        """Vectorized Tanimoto of one fingerprint against many (bulk)."""
+        fingerprints = list(fingerprints)
+        if not fingerprints:
+            return []
+        return [
+            float(similarity)
+            for similarity in self.rdkit["DataStructs"].BulkTanimotoSimilarity(
+                query_fp, fingerprints
+            )
+        ]
 
     def draw_png(self, smiles: str) -> bytes:
         """Render a 2D structure image (PNG bytes) for the dashboard and API."""

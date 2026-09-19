@@ -21,10 +21,16 @@ class ServiceContainer:
         self.spectrum_repository = InMemorySpectrumRepository()
         train_parquet = self.settings.data.train_parquet
         spectral_parquet = train_parquet if train_parquet.is_file() else None
+        self.rdkit = RDKitAdapter(
+            mol_dir=self.settings.data.processed_dir,
+            draw_width=480,
+            draw_height=360,
+        )
         self.strategies = build_strategy_registry(
             self.candidate_repository,
             tolerance_ppm=self.settings.engine.mz_tolerance_ppm,
             score_decay=self.settings.engine.candidate_score_decay,
+            chemoinformatics=self.rdkit,
             spectral_reference_repository=self.spectrum_repository,
             spectral_train_parquet=spectral_parquet,
             spectral_match_ppm=self.settings.engine.mz_tolerance_ppm,
@@ -33,11 +39,6 @@ class ServiceContainer:
             spectrum_repository=self.spectrum_repository,
             model_ports=self.strategies,
             default_strategy=self.settings.engine.default_strategy,
-        )
-        self.rdkit = RDKitAdapter(
-            mol_dir=self.settings.data.processed_dir,
-            draw_width=480,
-            draw_height=360,
         )
 
 
