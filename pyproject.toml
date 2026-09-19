@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "enveda-casmi2026-molecule-id"
+version = "0.1.0"
+description = "Production-grade molecule identification platform for the Enveda CASMI 2026 Kaggle competition."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "Enveda Racing Analytics" }]
+dependencies = [
+    "polars",
+    "duckdb",
+    "rdkit",
+    "matchms",
+    "scipy",
+    "numpy",
+    "fastapi",
+    "uvicorn[standard]",
+    "streamlit",
+    "plotly",
+    "pydantic",
+    "pydantic-settings",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "black", "flake8", "httpx"]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["core_engine*", "platform_app*"]
+
+[tool.black]
+line-length = 100
+target-version = ["py310"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"

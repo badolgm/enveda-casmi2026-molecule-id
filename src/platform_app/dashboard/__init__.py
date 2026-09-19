@@ -1,0 +1,1 @@
+"""Futuristic scientist dashboard package."""

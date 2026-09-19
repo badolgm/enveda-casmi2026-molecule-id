@@ -1,0 +1,16 @@
+polars
+duckdb
+rdkit
+matchms
+scipy
+numpy
+fastapi
+uvicorn[standard]
+streamlit
+plotly
+pydantic
+pydantic-settings
+pytest
+black
+flake8
+httpx
