@@ -35,6 +35,7 @@ from core_engine.application.ports.model import MolecularModelPort
 from core_engine.application.ports.repository import CandidateRepositoryPort
 from core_engine.domain.models.candidate import CandidateMolecule
 from core_engine.domain.models.spectrum import MSSpectrum
+from core_engine.domain.services.candidate_ranking import rank_candidates
 from core_engine.infrastructure.chemoinformatics.rdkit_adapter import (
     RDKitAdapter,
     RdkitUnavailableError,
@@ -61,6 +62,8 @@ class Class2LibraryStrategy(MolecularModelPort):
         min_bit_coverage: float = 0.5,
         max_spectral_neighbors: int = 8,
         candidate_limit: int | None = None,
+        fingerprint_cache: dict[str, set[int]] | None = None,
+        precursor_window_ppm: float | None = None,
     ) -> None:
         if not 0.0 <= tanimoto_weight <= 1.0:
             raise ValueError(f"tanimoto_weight must be in [0, 1], got {tanimoto_weight!r}.")
@@ -74,6 +77,10 @@ class Class2LibraryStrategy(MolecularModelPort):
         self._min_bit_coverage = min_bit_coverage
         self._max_spectral_neighbors = max_spectral_neighbors
         self._candidate_limit = candidate_limit
+        self._fingerprint_cache: dict[str, set[int]] = (
+            fingerprint_cache if fingerprint_cache is not None else {}
+        )
+        self._precursor_window_ppm = precursor_window_ppm
 
     # ------------------------------------------------------------------ #
     # MolecularModelPort
@@ -83,48 +90,72 @@ class Class2LibraryStrategy(MolecularModelPort):
         if self._candidate_repository is None:
             LOGGER.warning("No candidate repository wired; returning no candidates.")
             return []
-        candidates = self._candidate_repository.list_all(limit=self._candidate_limit)
+        candidates = self._windowed_candidates(spectrum)
         if not candidates:
             return []
 
         predicted = self.predict_fingerprint(spectrum)
-        scored: list[tuple[float, CandidateMolecule]] = []
+        scored: list[CandidateMolecule] = []
         for candidate in candidates:
+            error_ppm = candidate.mass_error_ppm(spectrum.precursor_mz, spectrum.adduct)
+            if self._precursor_window_ppm is not None and (
+                not math.isfinite(error_ppm) or error_ppm > self._precursor_window_ppm
+            ):
+                continue
             try:
-                candidate_bits = self._chemoinformatics.morgan_bit_set(
-                    candidate.canonical_smiles,
-                    radius=self._fingerprint_radius,
-                    n_bits=self._fingerprint_bits,
-                )
+                candidate_bits = self._candidate_fingerprint(candidate.canonical_smiles)
                 tanimoto = self._tanimoto(predicted, candidate_bits, self._fingerprint_bits)
             except RdkitUnavailableError:
                 LOGGER.warning("RDKit unavailable; skipping fingerprint scoring.")
                 tanimoto = 0.0
-            mass_factor = math.exp(
-                -(
-                    (
-                        candidate.mass_error_ppm(spectrum.precursor_mz, spectrum.adduct)
-                        / self._precursor_tolerance_ppm
-                    )
-                    ** 2
+            mass_factor = math.exp(-((error_ppm / self._precursor_tolerance_ppm) ** 2))
+            score = self._tanimoto_weight * tanimoto + (1.0 - self._tanimoto_weight) * mass_factor
+            scored.append(
+                CandidateMolecule(
+                    canonical_smiles=candidate.canonical_smiles,
+                    formula=candidate.formula,
+                    exact_mass=candidate.exact_mass,
+                    name=candidate.name,
+                    inchikey=candidate.inchikey,
+                    source=candidate.source,
+                    score=round(score, 6),
                 )
             )
-            score = self._tanimoto_weight * tanimoto + (1.0 - self._tanimoto_weight) * mass_factor
-            scored.append((score, candidate))
 
-        scored.sort(key=lambda item: item[0], reverse=True)
-        return [
-            CandidateMolecule(
-                canonical_smiles=candidate.canonical_smiles,
-                formula=candidate.formula,
-                exact_mass=candidate.exact_mass,
-                name=candidate.name,
-                inchikey=candidate.inchikey,
-                source=candidate.source,
-                score=round(score, 6),
-            )
-            for score, candidate in scored[:top_k]
-        ]
+        return rank_candidates(
+            scored,
+            precursor_mz=spectrum.precursor_mz,
+            adduct=spectrum.adduct,
+        )[:top_k]
+
+    def _windowed_candidates(self, spectrum: MSSpectrum) -> list[CandidateMolecule]:
+        """Candidate subset for scoring: precursor-window gated when enabled.
+
+        Uses the repository's ``search_by_precursor_mz`` (e.g. a mass-sorted
+        library with binary-search windows) when a window is configured and the
+        repository supports it; otherwise falls back to full enumeration.
+        """
+        if self._precursor_window_ppm is None:
+            return self._candidate_repository.list_all(limit=self._candidate_limit)
+        search = getattr(self._candidate_repository, "search_by_precursor_mz", None)
+        if callable(search):
+            return search(spectrum.precursor_mz, spectrum.adduct, self._precursor_window_ppm)
+        return self._candidate_repository.list_all(limit=self._candidate_limit)
+
+    def _candidate_fingerprint(self, smiles: str) -> set[int]:
+        """Morgan bit set for ``smiles``, memoized across queries."""
+        if not smiles:
+            return set()
+        cached = self._fingerprint_cache.get(smiles)
+        if cached is not None:
+            return cached
+        bits = self._chemoinformatics.morgan_bit_set(
+            smiles,
+            radius=self._fingerprint_radius,
+            n_bits=self._fingerprint_bits,
+        )
+        self._fingerprint_cache[smiles] = bits
+        return bits
 
     # ------------------------------------------------------------------ #
     # Fingerprint prediction

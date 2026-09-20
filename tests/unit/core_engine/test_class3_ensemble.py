@@ -228,9 +228,9 @@ def test_class3_is_wired_in_registry(
 # Ensemble ranker
 # --------------------------------------------------------------------------- #
 def test_ensemble_weights_defaults() -> None:
-    assert DEFAULT_STRATEGY_WEIGHTS["spectral-matching"] == pytest.approx(0.50)
-    assert DEFAULT_STRATEGY_WEIGHTS["class2-library"] == pytest.approx(0.35)
-    assert DEFAULT_STRATEGY_WEIGHTS["class3-generative"] == pytest.approx(0.15)
+    assert DEFAULT_STRATEGY_WEIGHTS["spectral-matching"] == pytest.approx(0.15)
+    assert DEFAULT_STRATEGY_WEIGHTS["class2-library"] == pytest.approx(0.55)
+    assert DEFAULT_STRATEGY_WEIGHTS["class3-generative"] == pytest.approx(0.30)
 
 
 def test_ensemble_invalid_mode_and_top_k_raise() -> None:
@@ -295,6 +295,17 @@ def test_ensemble_empty_predictions_returns_empty() -> None:
     assert ranker.blend({}) == []
     assert ranker.blend({"spectral-matching": [], "class2-library": []}) == []
     assert ranker.blend({"unknown-key": [_candidate("C", 1.0)]}) == []
+
+
+def test_ensemble_spectrum_tie_break_orders_by_ppm() -> None:
+    ranker = EnsembleRanker(weights={"spectral-matching": 1.0})
+    precursor = 201.007276466621  # neutral 200.0 + proton
+    near = CandidateMolecule(canonical_smiles="CC", formula="C2H6", exact_mass=200.0, score=0.9)
+    far = CandidateMolecule(canonical_smiles="CN", formula="CHN", exact_mass=200.05, score=0.9)
+    spectrum = MSSpectrum(spectrum_id="tie-break", precursor_mz=precursor, peaks=(Peak(51.0, 1.0),))
+    blended = ranker.blend({"spectral-matching": [far, near]}, spectrum=spectrum)
+    assert blended[0].canonical_smiles == "CC"
+    assert blended[0].score == pytest.approx(1.0)
 
 
 def test_ensemble_rank_mode_prefers_powerful_presence() -> None:

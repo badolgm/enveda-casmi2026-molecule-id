@@ -235,3 +235,47 @@ def test_registry_wires_class2_with_spectral_model(
     hits = strategy.predict(spectra.get_by_id("casmi2026_mock_001"), top_k=5)
     assert len(hits) == 5
     assert hits[0].canonical_smiles == QUERCETIN["smiles"]
+
+
+def test_strategy_reuses_fingerprint_cache_across_queries(
+    adapter: RDKitAdapter,
+    library: InMemoryCandidateRepository,
+    spectra: InMemorySpectrumRepository,
+    monkeypatch,
+) -> None:
+    cache: dict[str, set[int]] = {}
+    strategy = Class2LibraryStrategy(
+        chemoinformatics=adapter,
+        candidate_repository=library,
+        fingerprint_cache=cache,
+    )
+    calls = {"n": 0}
+    morgan_bit_set = adapter.morgan_bit_set
+
+    def counting(smiles: str, *, radius: int = 2, n_bits: int = 2048) -> set[int]:
+        calls["n"] += 1
+        return morgan_bit_set(smiles, radius=radius, n_bits=n_bits)
+
+    monkeypatch.setattr(adapter, "morgan_bit_set", counting)
+    spectrum = spectra.get_by_id("casmi2026_mock_001")
+    strategy.predict(spectrum, top_k=5)
+    first = calls["n"]
+    assert first > 0 and cache
+    strategy.predict(spectrum, top_k=5)
+    assert calls["n"] == first, "fingerprints must be served from the cache"
+    assert QUERCETIN["smiles"] in cache
+
+
+def test_strategy_precursor_window_gates_candidates(
+    library: InMemoryCandidateRepository,
+    spectra: InMemorySpectrumRepository,
+) -> None:
+    spectrum = spectra.get_by_id("casmi2026_mock_001")  # precursor 303.0499
+    permissive = Class2LibraryStrategy(candidate_repository=library, precursor_window_ppm=20000.0)
+    narrow = Class2LibraryStrategy(candidate_repository=library, precursor_window_ppm=10.0)
+    all_hits = permissive.predict(spectrum, top_k=100)
+    narrow_hits = narrow.predict(spectrum, top_k=100)
+    assert 0 < len(narrow_hits) < len(all_hits)
+    for hit in narrow_hits:
+        assert hit.mass_error_ppm(spectrum.precursor_mz, spectrum.adduct) <= 10.0
+    assert narrow_hits[0].canonical_smiles == QUERCETIN["smiles"]

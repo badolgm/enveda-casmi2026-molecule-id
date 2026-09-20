@@ -68,7 +68,7 @@ Acceda al reporte completo con análisis detallados para el jurado en: **[📄 R
 4. **EnsembleRanker:** Fusión unificada de candidatos mediante la ecuación:
 
 ```
-Score = 0.50 * S_{Clase 1}  +  0.35 * S_{Clase 2}  +  0.15 * S_{Clase 3}
+Score = 0.15 * S_{Clase 1}  +  0.55 * S_{Clase 2}  +  0.30 * S_{Clase 3}
 ```
 
 ---

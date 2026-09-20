@@ -3,11 +3,14 @@
 The ranker merges per-strategy candidate lists into a single deduplicated,
 re-ranked Top-K using either a **score blend** (min-max-normalized weighted
 sum, the default) or a **rank blend** (``1/(1+rank)`` harmonic weights). The
-default strategy weights mirror the CASMI platform's intended mix:
+default strategy weights come from a 5-fold GroupKFold grid search
+(600-inchikey14 universe, 20 held-out queries, S@25 objective): the surface
+is a plateau dominated by Class 2 retrieval, and the interior optimum keeps
+all three engines meaningful for the full-library official run:
 
-* ``spectral-matching``  0.50 -- Class 1 spectral entropy engine
-* ``class2-library``     0.35 -- Class 2 fingerprint library retrieval
-* ``class3-generative``  0.15 -- Class 3 de novo generative engine
+* ``spectral-matching``  0.15 -- Class 1 spectral entropy engine
+* ``class2-library``     0.55 -- Class 2 fingerprint library retrieval
+* ``class3-generative``  0.30 -- Class 3 de novo generative engine
 
 Candidates are deduplicated on canonical SMILES (falling back to InChIKey);
 each surviving candidate reports the union of contributing strategy names in
@@ -19,11 +22,13 @@ from __future__ import annotations
 from typing import Any
 
 from core_engine.domain.models.candidate import CandidateMolecule
+from core_engine.domain.models.spectrum import MSSpectrum
+from core_engine.domain.services.candidate_ranking import rank_candidates
 
 DEFAULT_STRATEGY_WEIGHTS: dict[str, float] = {
-    "spectral-matching": 0.50,
-    "class2-library": 0.35,
-    "class3-generative": 0.15,
+    "spectral-matching": 0.15,
+    "class2-library": 0.55,
+    "class3-generative": 0.30,
 }
 
 
@@ -57,8 +62,18 @@ class EnsembleRanker:
     def top_k(self) -> int:
         return self._top_k
 
-    def blend(self, predictions: dict[str, list[CandidateMolecule]]) -> list[CandidateMolecule]:
-        """Fuse ``predictions`` (strategy name -> candidate list) into a Top-K."""
+    def blend(
+        self,
+        predictions: dict[str, list[CandidateMolecule]],
+        *,
+        spectrum: MSSpectrum | None = None,
+    ) -> list[CandidateMolecule]:
+        """Fuse ``predictions`` (strategy name -> candidate list) into a Top-K.
+
+        When ``spectrum`` is supplied, the fused list's near-tie groups are
+        re-ordered by precursor fit (ppm mass error, adduct compatibility)
+        before truncation to the configured Top-K.
+        """
         contributing = {
             name: candidates
             for name, candidates in predictions.items()
@@ -107,7 +122,7 @@ class EnsembleRanker:
             accumulated.values(),
             key=lambda item: (-item["value"], item["rank"], item["smiles"] or ""),
         )
-        return [
+        blended = [
             CandidateMolecule(
                 canonical_smiles=entry["smiles"],
                 formula=entry["formula"],
@@ -117,8 +132,15 @@ class EnsembleRanker:
                 source="+".join(sorted(entry["sources"])),
                 score=round(entry["value"], 6),
             )
-            for entry in ranked[: self._top_k]
+            for entry in ranked
         ]
+        if spectrum is not None:
+            blended = rank_candidates(
+                blended,
+                precursor_mz=spectrum.precursor_mz,
+                adduct=spectrum.adduct,
+            )
+        return blended[: self._top_k]
 
     def _normalize_scores(self, scores: list[float]) -> list[float]:
         """Min-max normalization; degenerate lists collapse to 1.0."""

@@ -10,6 +10,7 @@ from core_engine.application.ports.model import MolecularModelPort
 from core_engine.application.ports.repository import SpectrumRepositoryPort
 from core_engine.domain.models.candidate import CandidateMolecule
 from core_engine.domain.models.spectrum import MSSpectrum, Peak
+from core_engine.domain.services.candidate_ranking import rank_candidates
 from core_engine.domain.services.spectral_entropy import entropy_similarity
 from core_engine.domain.services.mz_matching import pair_up_peaks
 from core_engine.infrastructure.chemoinformatics.rdkit_adapter import (
@@ -78,10 +79,22 @@ class SpectralMatchingStrategy(MolecularModelPort):
         self._similarity_metric = similarity_metric
         self._max_reference_rows = max_reference_rows
         self._rdkit: RDKitAdapter | None = None
+        self._predict_cache: dict[tuple[str, int], list[CandidateMolecule]] = {}
 
     # ------------------------------------------------------------------ API
 
     def predict(self, spectrum: MSSpectrum, top_k: int) -> list[CandidateMolecule]:
+        key = (spectrum.spectrum_id, top_k) if spectrum.spectrum_id else None
+        if key is not None:
+            cached = self._predict_cache.get(key)
+            if cached is not None:
+                return list(cached)
+        result = self._predict(spectrum, top_k)
+        if key is not None:
+            self._predict_cache[key] = list(result)
+        return result
+
+    def _predict(self, spectrum: MSSpectrum, top_k: int) -> list[CandidateMolecule]:
         query_peaks = list(spectrum.normalized_peaks())
         if not query_peaks:
             return []
@@ -90,7 +103,12 @@ class SpectralMatchingStrategy(MolecularModelPort):
         ranked: list[tuple[float, _ReferenceSpectrum]] = sorted(
             zip(scored, references), key=lambda item: item[0], reverse=True
         )
-        return self._ranked_candidates(ranked, top_k=top_k)
+        candidates = self._ranked_candidates(ranked, top_k=None)
+        return rank_candidates(
+            candidates,
+            precursor_mz=spectrum.precursor_mz,
+            adduct=spectrum.adduct,
+        )[:top_k]
 
     # ------------------------------------------------------------ reference
 
@@ -242,7 +260,7 @@ class SpectralMatchingStrategy(MolecularModelPort):
         self,
         ranked: list[tuple[float, _ReferenceSpectrum]],
         *,
-        top_k: int,
+        top_k: int | None,
     ) -> list[CandidateMolecule]:
         candidates: list[CandidateMolecule] = []
         seen: set[str] = set()
@@ -254,7 +272,7 @@ class SpectralMatchingStrategy(MolecularModelPort):
                 continue
             seen.add(key)
             candidates.append(self._to_candidate(reference, score))
-            if len(candidates) >= top_k:
+            if top_k is not None and len(candidates) >= top_k:
                 break
         return candidates
 

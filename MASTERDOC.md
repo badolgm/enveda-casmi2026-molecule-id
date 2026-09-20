@@ -74,9 +74,9 @@ El servicio `SubmissionExporter` valida ambas invariantes (25 candidatos por fil
 
 ```
 predictions = {
-    "spectral-matching": [...],   # Clase 1  (peso 0.50)
-    "class2-library":     [...],  # Clase 2  (peso 0.35)
-    "class3-generative":  [...],  # Clase 3  (peso 0.15)
+    "spectral-matching": [...],   # Clase 1  (peso 0.15)
+    "class2-library":     [...],  # Clase 2  (peso 0.55)
+    "class3-generative":  [...],  # Clase 3  (peso 0.30)
 }
 blend(predictions)  # -> Top-25 rankeado; claves no reconocidas se descartan
 ```

@@ -43,6 +43,7 @@ from core_engine.application.ports.model import MolecularModelPort
 from core_engine.application.ports.repository import CandidateRepositoryPort
 from core_engine.domain.models.candidate import CandidateMolecule
 from core_engine.domain.models.spectrum import MSSpectrum
+from core_engine.domain.services.candidate_ranking import rank_candidates
 from core_engine.infrastructure.chemoinformatics.rdkit_adapter import (
     RDKitAdapter,
     RdkitUnavailableError,
@@ -214,7 +215,7 @@ class Class3GenerativeStrategy(MolecularModelPort):
                 }
 
         ranked = sorted(accumulated.values(), key=lambda item: item["score"], reverse=True)
-        return [
+        candidates = [
             CandidateMolecule(
                 canonical_smiles=entry["smiles"],
                 formula=entry["formula"],
@@ -224,8 +225,13 @@ class Class3GenerativeStrategy(MolecularModelPort):
                 source=self.name,
                 score=round(entry["score"], 6),
             )
-            for entry in ranked[:top_k]
+            for entry in ranked
         ]
+        return rank_candidates(
+            candidates,
+            precursor_mz=spectrum.precursor_mz,
+            adduct=spectrum.adduct,
+        )[:top_k]
 
     # ------------------------------------------------------------------ #
     # Neutral-loss fragment reassembly

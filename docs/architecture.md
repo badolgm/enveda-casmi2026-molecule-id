@@ -176,7 +176,7 @@ black --check src tests && flake8 src tests && pytest -q
  │ + Coseno    │ │ Tanimoto     │ │ (neutral losses, │        │
  │ modificado  │ │ vectorizado  │ │  CHNOPS + mut.)  │        │
  │             │ │              │ │                  │        │
- │ w = 0.50    │ │ w = 0.35     │ │ w = 0.15         │        │
+ │ w = 0.15    │ │ w = 0.55     │ │ w = 0.30         │        │
  └──────┬──────┘ └──────┬───────┘ └────────┬─────────┘        │
         └───────────────┴──────────────────┴──────────────────┘
                                      │
