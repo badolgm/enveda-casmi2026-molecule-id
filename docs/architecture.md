@@ -147,7 +147,7 @@ pip install -r requirements.txt
 # API
 uvicorn platform_app.api.main:app --reload --port 8000
 # Dashboard
-streamlit run src/platform_app/dashboard/app.py
+python -m streamlit run src/platform_app/dashboard/app.py --server.runOnSave true
 # Quality gate
 black --check src tests && flake8 src tests && pytest -q
 ```

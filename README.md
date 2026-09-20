@@ -78,8 +78,8 @@ Score = 0.50 * S_{Clase 1}  +  0.35 * S_{Clase 2}  +  0.15 * S_{Clase 3}
 El sistema incluye un entorno interactivo en Streamlit con interfaz *Glassmorphism* para inspección espectral en tiempo real:
 
 ```bash
-# Iniciar el laboratorio interactivo
-streamlit run src/platform_app/dashboard/app.py
+# Iniciar el laboratorio interactivo (hot-reload activado con --server.runOnSave)
+python -m streamlit run src/platform_app/dashboard/app.py --server.runOnSave true
 ```
 
 * Visualización interactiva de espectros MS/MS con Plotly.
@@ -106,8 +106,8 @@ python -m black --check src tests config
 python -m flake8 src tests config
 python -m pytest -q
 
-# 5. Lanzar la consola científica
-streamlit run src/platform_app/dashboard/app.py
+# 5. Lanzar la consola científica (hot-reload al guardar cambios)
+python -m streamlit run src/platform_app/dashboard/app.py --server.runOnSave true
 ```
 
 ---
