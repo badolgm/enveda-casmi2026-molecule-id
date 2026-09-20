@@ -1,37 +1,50 @@
-# Python
+# Byte-compiled / Python
 __pycache__/
 *.py[cod]
+*$py.class
 *.egg-info/
 .eggs/
 build/
 dist/
+
+# Environments & IDEs
 .venv/
 venv/
+env/
+.vscode/
+.idea/
 
-# Test and lint caches
+# Test / lint caches
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+htmlcov/
 
-# Local data: competition data must never be committed
+# Competition datasets (Enveda / CASMI 2026): never commit large data files
 data/raw/*
 data/processed/*
 !data/raw/.gitkeep
 !data/processed/.gitkeep
+*.parquet
+*.csv
+
+# Generated outputs (submissions, CV artifacts)
+outputs/
+
+# Private personal workspace (local scripts, notes, experiments)
+.private_workspace/*
+!.private_workspace/.gitkeep
 
 # Environment and secrets
 .env
 .env.*
+.streamlit/
 
 # Notebooks
 .ipynb_checkpoints/
 
 # IDE / OS
-.idea/
-.vscode/
 *.swp
 .DS_Store
 Thumbs.db
-
-# Streamlit runtime artifacts
-.streamlit/secrets.toml

@@ -151,3 +151,98 @@ streamlit run src/platform_app/dashboard/app.py
 # Quality gate
 black --check src tests && flake8 src tests && pytest -q
 ```
+
+## 9. MS/MS Data Flow — ASCII Diagrams
+
+### 9.1 End-to-End Molecular Identification Pipeline
+
+```
+ train.parquet ──► Polars LazyFrame scan ──► spectrum normalisation
+        │                                     (peak pick, adduct, m/z)
+        ▼
+ ┌─────────────────────────── Spectrum Preprocessing ───────────────────────────┐
+ │  precursor m/z · adduct correction · intensity scaling · spectral entropy    │
+ └───────────────────────────────────┬──────────────────────────────────────────┘
+                                     ▼
+                       ┌─────────────────────────┐
+                       │  PredictMoleculeUseCase │
+                       └───────────┬─────────────┘
+         ┌───────────────┬─────────┴──────────┬────────────────┐
+         ▼               ▼                    ▼                │
+ ┌─────────────┐ ┌──────────────┐ ┌──────────────────┐        │
+ │ CLASE 1     │ │ CLASE 2      │ │ CLASE 3          │        │
+ │ Spectral    │ │ Morgan FP    │ │ De Novo          │        │
+ │ Entropy     │ │ 2048-bit +   │ │ generative       │        │
+ │ + Coseno    │ │ Tanimoto     │ │ (neutral losses, │        │
+ │ modificado  │ │ vectorizado  │ │  CHNOPS + mut.)  │        │
+ │             │ │              │ │                  │        │
+ │ w = 0.50    │ │ w = 0.35     │ │ w = 0.15         │        │
+ └──────┬──────┘ └──────┬───────┘ └────────┬─────────┘        │
+        └───────────────┴──────────────────┴──────────────────┘
+                                     │
+                                     ▼
+                        ┌─────────────────────────┐
+                        │   EnsembleRanker.blend  │
+                        │   Top-25 candidates     │
+                        └───────────┬─────────────┘
+                                     ▼
+                        ┌─────────────────────────┐
+                        │ SubmissionExporter      │
+                        │ molecule_id + 25 SMILES │
+                        └───────────┬─────────────┘
+                                     ▼
+                             submission.csv
+```
+
+### 9.2 Class-3 Generative Engine Detail
+
+```
+[M+H]+ precursor 110.0600 m/z ──► neutral-loss annotation
+                                     │ CO (27.9948) · HCN (27.0108) · NH3 (17.0264)
+                                     ▼
+                    CHNOPS formula candidates within 25 ppm
+                                     │  C6H7NO  exact=109.052764  ppm=+0.37
+                                     ▼
+         scaffold recall ──► fragment reassembly ──► mutation fallback
+            (19)                (2)                    (18)      [pre-dedup tiers]
+                                     │
+                                     ▼
+           25 candidates in ~107 ms  ──► canonical SMILES ──► EnsembleRanker
+```
+
+### 9.3 Leakage-Free Cross-Validation
+
+```
+GroupKFold(n_splits=5) agrupado por inchikey14 (275,810 estructuras únicas)
+┌────────┬────────┬────────┬────────┬────────┐
+│ fold 1 │ fold 2 │ fold 3 │ fold 4 │ fold 5 │
+│ 1200   │ 1200   │ 1200   │ 1200   │ 1200   │   referencias (lazy scan)
+│ 480    │ 480    │ 480    │ 480    │ 480    │   candidatos
+│ 2      │ 2      │ 2      │ 2      │ 2      │   consultas held-out
+└────────┴────────┴────────┴────────┴────────┘
+        metric per fold: Tanimoto@25 · novel share · match@K (estructural 0)
+```
+
+### 9.4 Component & Deployment Map
+
+```
++----------------+      +------------------+      +----------------------+
+|  Streamlit     |      |  FastAPI         |      |  Kaggle Notebook     |
+|  Glassmorphic  | ───► |  /api/v1         | ───► |  Runner (01/02/03)   |
+|  Dashboard     |      |  PredictMolecule |      |  + EnsembleRanker    |
++----------------+      +------------------+      +----------------------+
+                                │
+                                ▼
+                 +──────────────────────────────+
+                 |  core_engine (Clean Arch.)   |
+                 |  domain · application · infra|
+                 +──────────────────────────────+
+                                │
+                 ┌──────────────┴──────────────┐
+                 ▼                             ▼
+        +──────────────────+         +──────────────────+
+        | RDKitAdapter     |         | Polars Spectrum  |
+        | FP2048 · Tanimoto│         | Repository (lazy)│
+        | · 2D drawing     |         | pl.scan_parquet  |
+        +──────────────────+         +──────────────────+
+```
