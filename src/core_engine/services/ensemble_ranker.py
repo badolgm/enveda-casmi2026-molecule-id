@@ -23,7 +23,11 @@ from typing import Any
 
 from core_engine.domain.models.candidate import CandidateMolecule
 from core_engine.domain.models.spectrum import MSSpectrum
-from core_engine.domain.services.candidate_ranking import rank_candidates
+from core_engine.domain.services.candidate_ranking import (
+    dedupe_by_inchikey14,
+    inchikey14,
+    rank_candidates,
+)
 
 DEFAULT_STRATEGY_WEIGHTS: dict[str, float] = {
     "spectral-matching": 0.15,
@@ -88,11 +92,39 @@ class EnsembleRanker:
             return []
 
         accumulated: dict[str, dict[str, Any]] = {}
+        smiles_to_key: dict[str, str] = {}
         for name, candidates in contributing.items():
             unit_weight = max(0.0, active_weights[name]) / total_weight
             normalized = self._normalize_scores([candidate.score for candidate in candidates])
             for rank, (candidate, unit_score) in enumerate(zip(candidates, normalized), start=1):
-                key = candidate.canonical_smiles or f"inchikey:{candidate.inchikey}"
+                ikey = inchikey14(candidate.inchikey)
+                smiles = candidate.canonical_smiles or ""
+                key = ikey or smiles or f"inchikey:{candidate.inchikey}"
+                if smiles and smiles in smiles_to_key:
+                    existing_key = smiles_to_key[smiles]
+                    # Prefer inchikey14 key; merge smiles-only key into it when needed.
+                    if ikey and existing_key != key and existing_key in accumulated:
+                        previous = accumulated.pop(existing_key)
+                        if key in accumulated:
+                            key_entry = accumulated[key]
+                            key_entry["value"] += previous["value"]
+                            key_entry["rank"] = min(key_entry["rank"], previous["rank"])
+                            if previous["score"] > key_entry["score"]:
+                                key_entry["score"] = previous["score"]
+                                key_entry["formula"] = previous["formula"]
+                                key_entry["exact_mass"] = previous["exact_mass"]
+                                key_entry["name"] = previous["name"]
+                                key_entry["inchikey"] = (
+                                    previous["inchikey"] or key_entry["inchikey"]
+                                )
+                            key_entry["sources"].update(previous["sources"])
+                        else:
+                            accumulated[key] = previous
+                        smiles_to_key[smiles] = key
+                    else:
+                        key = existing_key
+                if smiles:
+                    smiles_to_key[smiles] = key
                 entry = accumulated.get(key)
                 contribution = unit_weight * unit_score
                 if entry is None:
@@ -116,6 +148,8 @@ class EnsembleRanker:
                         entry["exact_mass"] = candidate.exact_mass
                         entry["name"] = candidate.name
                         entry["inchikey"] = candidate.inchikey
+                    if not entry.get("inchikey") and candidate.inchikey:
+                        entry["inchikey"] = candidate.inchikey
                     entry["sources"].add(name)
 
         ranked = sorted(
@@ -134,12 +168,16 @@ class EnsembleRanker:
             )
             for entry in ranked
         ]
-        if spectrum is not None:
-            blended = rank_candidates(
-                blended,
-                precursor_mz=spectrum.precursor_mz,
-                adduct=spectrum.adduct,
-            )
+        blended = dedupe_by_inchikey14(
+            blended,
+            precursor_mz=spectrum.precursor_mz if spectrum is not None else None,
+            adduct=spectrum.adduct if spectrum is not None else None,
+        )
+        blended = rank_candidates(
+            blended,
+            precursor_mz=spectrum.precursor_mz if spectrum is not None else None,
+            adduct=spectrum.adduct if spectrum is not None else None,
+        )
         return blended[: self._top_k]
 
     def _normalize_scores(self, scores: list[float]) -> list[float]:

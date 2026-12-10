@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-
-import polars as pl
+from typing import Any
 
 from core_engine.application.ports.repository import (
     SpectrumNotFoundError,
@@ -23,13 +22,49 @@ class SpectrumParsingError(ValueError):
     """Raised when a stored spectrum row cannot be mapped to an MSSpectrum."""
 
 
+def _read_parquet_rows(
+    path: Path,
+    *,
+    columns: list[str] | None = None,
+    filters: list[tuple[str, str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """Read parquet rows via pyarrow (preferred) with pandas fallback."""
+    try:
+        import pyarrow.parquet as pq
+
+        table = pq.read_table(path, columns=columns, filters=filters)
+        return table.to_pylist()
+    except Exception:
+        import pandas as pd
+
+        df = pd.read_parquet(path, columns=columns)
+        if filters:
+            # only simple equality filters used here
+            for col_name, op, value in filters:
+                if op == "==":
+                    df = df[df[col_name] == value]
+                else:
+                    raise ValueError(f"Unsupported filter op: {op}")
+        return df.to_dict(orient="records")
+
+
+def _read_schema_names(path: Path) -> set[str]:
+    try:
+        import pyarrow.parquet as pq
+
+        return set(pq.read_schema(path).names)
+    except Exception:
+        import pandas as pd
+
+        df = pd.read_parquet(path, columns=None)
+        return set(df.columns)
+
+
 class ParquetSpectrumRepository(SpectrumRepositoryPort):
     """Streams MS/MS spectra and molecule metadata from CASMI Parquet datasets.
 
-    Both competition datasets are consumed through Polars lazy frames
-    (``pl.scan_parquet``). Molecule-level queries use a predicate pushdown and
-    ``.filter(...).collect()`` so that only the requested molecule's rows are
-    ever materialized in memory — the full 2.5M-row train file is never loaded.
+    Uses pyarrow (available in Kaggle offline) for column/row-filtered reads so
+    only requested rows/columns are materialized.
     """
 
     def __init__(
@@ -48,11 +83,12 @@ class ParquetSpectrumRepository(SpectrumRepositoryPort):
                 "Download the competition data into "
                 "data/raw/enveda-CASMI26-molecule-id-mass-spectra/."
             )
-        schema_names = set(self._scan().collect_schema().names())
+        schema_names = _read_schema_names(self._path)
         self._has_molecule_id = "molecule_id" in schema_names
         self._has_spectrum_id = "spectrum_id" in schema_names
         self._has_structure = "normalized_smiles" in schema_names
         self._has_inchikey = "inchikey" in schema_names
+        self._schema_names = schema_names
 
     @property
     def dataset_name(self) -> str:
@@ -64,16 +100,8 @@ class ParquetSpectrumRepository(SpectrumRepositoryPort):
         """True when the dataset carries a ``normalized_smiles`` column."""
         return self._has_structure
 
-    def _scan(self) -> pl.LazyFrame:
-        """Return a lightweight lazy scan; no data is loaded until collected."""
-        return pl.scan_parquet(self._path)
-
     def list_molecule_ids(self, limit: int | None = None) -> list[str]:
-        """Unique molecule identifiers for the dataset selector.
-
-        Train has no explicit molecule ids, so the InChIKey is used as the
-        stable public molecule identifier.
-        """
+        """Unique molecule identifiers for the dataset selector."""
         if self._has_molecule_id:
             column = "molecule_id"
         elif self._has_inchikey:
@@ -82,47 +110,56 @@ class ParquetSpectrumRepository(SpectrumRepositoryPort):
             raise SpectrumParsingError(
                 f"Dataset '{self.dataset_name}' exposes no molecule identifier column."
             )
-        query = self._scan().select(pl.col(column)).unique().sort(column)
+        rows = _read_parquet_rows(self._path, columns=[column])
+        values = sorted({str(row[column]) for row in rows if row.get(column) is not None})
         if limit is not None:
-            query = query.head(limit)
-        return query.collect().to_series().to_list()
+            values = values[:limit]
+        return values
 
     def search_molecules(self, query: str, limit: int = 50) -> list[dict]:
-        """Search molecule metadata (InChIKey or SMILES substring) via predicate pushdown.
-
-        Only the small metadata columns are materialized; MS/MS arrays are never
-        loaded for the candidate list.
-        """
+        """Search molecule metadata (InChIKey or SMILES substring)."""
         available = [
             column
             for column in ("inchikey", "normalized_smiles", "molecular_formula")
-            if column in set(self._scan().collect_schema().names())
+            if column in self._schema_names
         ]
         if not available:
             raise SpectrumParsingError(
                 f"Dataset '{self.dataset_name}' has no searchable molecule metadata."
             )
-        scan = self._scan().select(available)
+        rows = _read_parquet_rows(self._path, columns=available)
         pattern = query.strip().lower()
         if pattern:
-            predicate = None
-            for column in available:
-                term = pl.col(column).str.to_lowercase().str.contains(pattern, literal=True)
-                predicate = term if predicate is None else predicate | term
-            scan = scan.filter(predicate)
-        return scan.unique().head(max(limit, 1)).collect().to_dicts()
+            filtered = []
+            for row in rows:
+                hay = " ".join(str(row.get(col) or "").lower() for col in available)
+                if pattern in hay:
+                    filtered.append(row)
+            rows = filtered
+        # unique by full row content
+        seen: set[tuple] = set()
+        unique_rows: list[dict] = []
+        for row in rows:
+            key = tuple(row.get(col) for col in available)
+            if key in seen:
+                continue
+            seen.add(key)
+            unique_rows.append(row)
+            if len(unique_rows) >= max(limit, 1):
+                break
+        return unique_rows
 
     def get_spectra_by_molecule(self, molecule_id: str) -> list[MSSpectrum]:
-        """Return every recorded spectrum for one molecule, streamed row-by-row."""
+        """Return every recorded spectrum for one molecule."""
         if self._has_molecule_id:
-            identifier = pl.col("molecule_id")
+            id_column = "molecule_id"
         elif self._has_inchikey:
-            identifier = pl.col("inchikey")
+            id_column = "inchikey"
         else:
             raise SpectrumParsingError(
                 f"Dataset '{self.dataset_name}' exposes no molecule identifier column."
             )
-        rows = self._scan().filter(identifier == molecule_id).collect().iter_rows(named=True)
+        rows = _read_parquet_rows(self._path, filters=[(id_column, "==", molecule_id)])
         return [self._to_spectrum(row, fallback_index=index) for index, row in enumerate(rows)]
 
     def get_by_id(self, spectrum_id: str) -> MSSpectrum:
@@ -132,22 +169,15 @@ class ParquetSpectrumRepository(SpectrumRepositoryPort):
                 f"Dataset '{self.dataset_name}' has no 'spectrum_id' column; "
                 f"select a molecule instead (see get_spectra_by_molecule)."
             )
-        rows = self._scan().filter(pl.col("spectrum_id") == spectrum_id).collect()
-        if rows.is_empty():
+        rows = _read_parquet_rows(self._path, filters=[("spectrum_id", "==", spectrum_id)])
+        if not rows:
             raise SpectrumNotFoundError(f"Spectrum '{spectrum_id}' not found in {self._path}")
-        return self._to_spectrum(rows.row(0, named=True), fallback_index=0)
+        return self._to_spectrum(rows[0], fallback_index=0)
 
     def list_all(self) -> list[MSSpectrum]:
-        """Materialize every spectrum.
-
-        Intended for small datasets and notebook demos only; prefer
-        ``get_spectra_by_molecule`` for the 2.5M-row train set to keep memory
-        usage proportional to a single molecule.
-        """
-        return [
-            self._to_spectrum(row, fallback_index=index)
-            for index, row in enumerate(self._scan().collect().iter_rows(named=True))
-        ]
+        """Materialize every spectrum (small datasets / demos only)."""
+        rows = _read_parquet_rows(self._path)
+        return [self._to_spectrum(row, fallback_index=index) for index, row in enumerate(rows)]
 
     def _to_spectrum(self, row: dict, *, fallback_index: int) -> MSSpectrum:
         mzs = list(row.get(_MZ_COLUMN) or [])

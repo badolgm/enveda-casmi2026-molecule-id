@@ -4,13 +4,11 @@ import math
 from pathlib import Path
 from typing import Literal, NamedTuple
 
-import polars as pl
-
 from core_engine.application.ports.model import MolecularModelPort
 from core_engine.application.ports.repository import SpectrumRepositoryPort
 from core_engine.domain.models.candidate import CandidateMolecule
 from core_engine.domain.models.spectrum import MSSpectrum, Peak
-from core_engine.domain.services.candidate_ranking import rank_candidates
+from core_engine.domain.services.candidate_ranking import inchikey14, rank_deduped_candidates
 from core_engine.domain.services.spectral_entropy import entropy_similarity
 from core_engine.domain.services.mz_matching import pair_up_peaks
 from core_engine.infrastructure.chemoinformatics.rdkit_adapter import (
@@ -104,7 +102,7 @@ class SpectralMatchingStrategy(MolecularModelPort):
             zip(scored, references), key=lambda item: item[0], reverse=True
         )
         candidates = self._ranked_candidates(ranked, top_k=None)
-        return rank_candidates(
+        return rank_deduped_candidates(
             candidates,
             precursor_mz=spectrum.precursor_mz,
             adduct=spectrum.adduct,
@@ -124,7 +122,7 @@ class SpectralMatchingStrategy(MolecularModelPort):
         if self._parquet_path is None or not self._parquet_path.is_file():
             return []
         try:
-            schema_names = set(pl.scan_parquet(self._parquet_path).collect_schema().names())
+            schema_names = self._parquet_schema_names(self._parquet_path)
         except Exception:
             return []
         if _MZ_COLUMN not in schema_names or _INTENSITY_COLUMN not in schema_names:
@@ -132,17 +130,55 @@ class SpectralMatchingStrategy(MolecularModelPort):
         columns = [_MZ_COLUMN, _INTENSITY_COLUMN, _PRECURSOR_COLUMN]
         structure_columns = [column for column in _STRUCTURE_COLUMNS if column in schema_names]
         columns.extend(structure_columns)
-        scan = (
-            pl.scan_parquet(self._parquet_path)
-            .filter(pl.col(_PRECURSOR_COLUMN).is_between(low, high))
-            .select(columns)
+        rows = self._read_parquet_rows(
+            self._parquet_path,
+            columns=columns,
+            precursor_low=low,
+            precursor_high=high,
         )
-        rows = scan.collect().iter_rows(named=True)
         return [
             self._to_reference(row, source="train-reference")
             for row in rows
             if self._reference_usable(row)
         ]
+
+    @staticmethod
+    def _parquet_schema_names(path: Path) -> set[str]:
+        try:
+            import pyarrow.parquet as pq
+
+            return set(pq.read_schema(path).names)
+        except Exception:
+            import pandas as pd
+
+            return set(pd.read_parquet(path).columns)
+
+    @staticmethod
+    def _read_parquet_rows(
+        path: Path,
+        *,
+        columns: list[str],
+        precursor_low: float,
+        precursor_high: float,
+    ) -> list[dict]:
+        try:
+            import pyarrow.dataset as ds
+
+            dataset = ds.dataset(path, format="parquet")
+            table = dataset.to_table(
+                columns=columns,
+                filter=(ds.field(_PRECURSOR_COLUMN) >= precursor_low)
+                & (ds.field(_PRECURSOR_COLUMN) <= precursor_high),
+            )
+            return table.to_pylist()
+        except Exception:
+            import pandas as pd
+
+            df = pd.read_parquet(path, columns=columns)
+            df = df[
+                (df[_PRECURSOR_COLUMN] >= precursor_low) & (df[_PRECURSOR_COLUMN] <= precursor_high)
+            ]
+            return df.to_dict(orient="records")
 
     def _repository_references(self, low: float, high: float) -> list[_ReferenceSpectrum]:
         if self._reference_repository is None:
@@ -267,7 +303,11 @@ class SpectralMatchingStrategy(MolecularModelPort):
         for score, reference in ranked:
             if score <= 0.0:
                 continue
-            key = reference.inchikey14 or reference.inchikey or reference.smiles
+            key = (
+                inchikey14(reference.inchikey14)
+                or inchikey14(reference.inchikey)
+                or reference.smiles
+            )
             if not key or key in seen:
                 continue
             seen.add(key)

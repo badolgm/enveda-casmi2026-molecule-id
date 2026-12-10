@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from core_engine.infrastructure.chemoinformatics.rdkit_adapter import RDKitAdapter
 
@@ -41,3 +41,11 @@ class SmilesStandardizer:
             molecules = [molecule for molecule in sub_species if molecule is not None]
         uncharged = max(molecules, key=lambda mol: mol.GetNumHeavyAtoms())
         return self._adapter.canonicalize(chem.MolToSmiles(uncharged))
+
+    def standardize_tautomer(self, smiles: str) -> str:
+        """Return a tautomer-canonical, neutralized SMILES."""
+        return self._adapter.canonicalize_tautomer(self.standardize(smiles))
+
+    def inchikey14(self, smiles: str, *, tautomer_aware: bool = True) -> str:
+        """Return the 14-char InChIKey connectivity block for a SMILES string."""
+        return self._adapter.inchikey14(smiles, tautomer_aware=tautomer_aware)

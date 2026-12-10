@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 import csv
 
@@ -120,7 +120,7 @@ def test_export_writes_kaggle_schema(tmp_path) -> None:
         rows = list(reader)
     assert [row["molecule_id"] for row in rows] == ["m_001", "m_002"]
     for row in rows:
-        smiles = row["predictions"].split()
+        smiles = row["smiles"].split(";")
         assert len(smiles) == 3
         assert smiles == _CANDIDATE_SMILES[:3]
 
@@ -128,7 +128,7 @@ def test_export_writes_kaggle_schema(tmp_path) -> None:
 def test_predictions_are_ranked_and_capped_at_top_k(tmp_path) -> None:
     exporter = _build_exporter(["m_001"], top_k=3, expected_molecules=1)
     rows = exporter.export_rows()
-    assert rows[0]["predictions"] == " ".join(_CANDIDATE_SMILES[:3])
+    assert rows[0]["smiles"] == ";".join(_CANDIDATE_SMILES[:3])
 
 
 def test_one_row_per_molecule_despite_replicate_spectra(tmp_path) -> None:
@@ -147,7 +147,7 @@ def test_duplicate_molecule_ids_rejected(tmp_path) -> None:
 
 def test_empty_prediction_list_rejected(tmp_path) -> None:
     exporter = _build_exporter(["m_001"], candidates=[], expected_molecules=None)
-    with pytest.raises(SubmissionValidationError, match="at least one SMILES"):
+    with pytest.raises(SubmissionValidationError, match="Empty SMILES tokens are not allowed"):
         exporter.export(tmp_path / "submission.csv")
 
 
@@ -158,9 +158,16 @@ def test_expected_row_count_enforced(tmp_path) -> None:
 
 
 def test_verify_rows_detects_column_drift() -> None:
-    rows = [{"molecule_id": "m_001", "smiles": "CC"}]
+    rows = [{"molecule_id": "m_001", "predictions": "CC"}]
     with pytest.raises(SubmissionValidationError, match="columns"):
         SubmissionExporter.verify_rows(rows)
+
+
+def test_verify_rows_rejects_null_and_empty_tokens() -> None:
+    for bad in ["CC;;O", "CC;NaN;O", "CC;null;O", "CC; ;O"]:
+        rows = [{"molecule_id": "m_001", "smiles": bad}]
+        with pytest.raises(SubmissionValidationError):
+            SubmissionExporter.verify_rows(rows)
 
 
 def test_export_rows_column_integrity() -> None:
@@ -169,7 +176,8 @@ def test_export_rows_column_integrity() -> None:
     for row in rows:
         assert list(row.keys()) == KAGGLE_COLUMNS
         assert isinstance(row["molecule_id"], str) and row["molecule_id"]
-        assert isinstance(row["predictions"], str) and row["predictions"]
+        assert isinstance(row["smiles"], str) and row["smiles"]
+        assert " " not in row["smiles"]
 
 
 def test_validate_submission_file_roundtrip(tmp_path) -> None:

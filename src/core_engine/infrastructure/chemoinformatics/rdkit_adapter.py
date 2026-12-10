@@ -1,6 +1,9 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
+import logging
 from pathlib import Path
+
+LOGGER = logging.getLogger("core_engine.infrastructure.chemoinformatics.rdkit_adapter")
 
 # Strict CPK scientific palette keyed by atomic number (RDKit setAtomPalette):
 # the carbon backbone and all bonds render in crisp slate white, heteroatoms in
@@ -16,6 +19,7 @@ ELEMENT_PALETTE: dict[int, tuple[float, float, float]] = {
     15: (0.976, 0.451, 0.086),  # P   #f97316 vivid orange
     35: (1.0, 0.549, 0.0),  # Br  #ff8c00 bright orange
 }
+EXPECTED_RDKIT_VERSION = "2026.03.3"
 
 
 class RdkitUnavailableError(RuntimeError):
@@ -34,6 +38,7 @@ class RDKitAdapter:
         self._draw_width = draw_width
         self._draw_height = draw_height
         self._rdkit = None
+        self._version_checked = False
 
     @property
     def is_available(self) -> bool:
@@ -50,7 +55,7 @@ class RDKitAdapter:
     def _import_rdkit(self):
         if self._rdkit is None:
             try:
-                from rdkit import Chem, DataStructs
+                from rdkit import Chem, DataStructs, rdBase
                 from rdkit.Chem import (
                     AllChem,
                     Draw,
@@ -59,6 +64,7 @@ class RDKitAdapter:
                     rdFingerprintGenerator,
                     rdMolDescriptors,
                 )
+                from rdkit.Chem.MolStandardize import rdMolStandardize
                 from rdkit.Chem.rdmolfiles import MolFromSmiles
 
                 self._rdkit = {
@@ -71,10 +77,26 @@ class RDKitAdapter:
                     "rdFingerprintGenerator": rdFingerprintGenerator,
                     "rdMolDescriptors": rdMolDescriptors,
                     "MolFromSmiles": MolFromSmiles,
+                    "rdMolStandardize": rdMolStandardize,
+                    "rdBase": rdBase,
                 }
             except ImportError:
                 self._rdkit = False
-        return self._rdkit or None
+        module_map = self._rdkit or None
+        if module_map is not None and not self._version_checked:
+            self._version_checked = True
+            self._check_version(module_map)
+        return module_map
+
+    @staticmethod
+    def _check_version(module_map: dict) -> None:
+        version = str(getattr(module_map.get("rdBase"), "rdkitVersion", "unknown"))
+        if version != EXPECTED_RDKIT_VERSION:
+            LOGGER.warning(
+                "RDKit version %s differs from expected %s; results may vary.",
+                version,
+                EXPECTED_RDKIT_VERSION,
+            )
 
     def _mol(self, smiles: str):
         rdkit = self._import_rdkit()
@@ -89,6 +111,38 @@ class RDKitAdapter:
         """Return the RDKit canonical SMILES (no stereo normalization)."""
         return self.rdkit["Chem"].MolToSmiles(self._mol(smiles), isomericSmiles=True)
 
+    def canonicalize_tautomer(self, smiles: str) -> str:
+        """Return a tautomer-canonical SMILES, falling back to plain canonicalization."""
+        rdkit = self.rdkit
+        molecule = self._mol(smiles)
+        try:
+            enumerator = rdkit["rdMolStandardize"].TautomerEnumerator()
+            molecule = enumerator.Canonicalize(molecule)
+        except Exception as error:  # non-fatal: keep a canonical non-tautomer form
+            LOGGER.warning("Tautomer canonicalization failed for %r: %s", smiles, error)
+        return rdkit["Chem"].MolToSmiles(molecule, isomericSmiles=True)
+
+    def inchikey(self, smiles: str) -> str:
+        """Standard InChIKey of the molecule."""
+        return self.rdkit["Chem"].MolToInchiKey(self._mol(smiles))
+
+    def inchikey14(self, smiles: str, *, tautomer_aware: bool = True) -> str:
+        """Return the 14-char InChIKey connectivity block for a SMILES string."""
+        canonical = (
+            self.canonicalize_tautomer(smiles) if tautomer_aware else self.canonicalize(smiles)
+        )
+        return self.inchikey14_from_inchikey(self.inchikey(canonical))
+
+    @staticmethod
+    def inchikey14_from_inchikey(inchikey: str | None) -> str:
+        """Extract the 14-char connectivity block from an InChIKey."""
+        if not inchikey:
+            return ""
+        value = str(inchikey).strip()
+        if not value:
+            return ""
+        return value.split("-", 1)[0]
+
     def exact_mass(self, smiles: str) -> float:
         """Monoisotopic exact mass of the molecule."""
         return self.rdkit["rdMolDescriptors"].CalcExactMolWt(self._mol(smiles))
@@ -96,10 +150,6 @@ class RDKitAdapter:
     def formula(self, smiles: str) -> str:
         """Hill-formula string of the molecule."""
         return self.rdkit["rdMolDescriptors"].CalcMolFormula(self._mol(smiles))
-
-    def inchikey(self, smiles: str) -> str:
-        """Standard InChIKey of the molecule."""
-        return self.rdkit["Chem"].MolToInchiKey(self._mol(smiles))
 
     def smiles_to_morgan_fp(self, smiles: str, *, radius: int = 2, n_bits: int = 2048):
         """Morgan (ECFP) fingerprint as an RDKit ``ExplicitBitVect``.

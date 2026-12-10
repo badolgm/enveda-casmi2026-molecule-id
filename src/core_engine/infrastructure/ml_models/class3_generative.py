@@ -43,7 +43,7 @@ from core_engine.application.ports.model import MolecularModelPort
 from core_engine.application.ports.repository import CandidateRepositoryPort
 from core_engine.domain.models.candidate import CandidateMolecule
 from core_engine.domain.models.spectrum import MSSpectrum
-from core_engine.domain.services.candidate_ranking import rank_candidates
+from core_engine.domain.services.candidate_ranking import rank_deduped_candidates
 from core_engine.infrastructure.chemoinformatics.rdkit_adapter import (
     RDKitAdapter,
     RdkitUnavailableError,
@@ -177,6 +177,25 @@ class Class3GenerativeStrategy(MolecularModelPort):
         self._mutations_per_seed = mutations_per_seed
         self._max_mutation_seeds = max_mutation_seeds
         self._formula_cache: dict[int, list[tuple[str, float, float]]] = {}
+        self._rdkit_warned = False
+
+    def _warn_rdkit_unavailable_once(self, context: str) -> None:
+        if not self._rdkit_warned:
+            LOGGER.warning(
+                "RDKit unavailable (%s); Class 3 will use RDKit-free fallback.",
+                context,
+            )
+            self._rdkit_warned = True
+
+    def _safe_rdkit(self):
+        if not self._chemoinformatics.is_available:
+            self._warn_rdkit_unavailable_once("not installed")
+            return None
+        try:
+            return self._chemoinformatics.rdkit
+        except RdkitUnavailableError:
+            self._warn_rdkit_unavailable_once("import failed")
+            return None
 
     # ------------------------------------------------------------------ #
     # MolecularModelPort
@@ -193,15 +212,31 @@ class Class3GenerativeStrategy(MolecularModelPort):
             rules = self._rule_candidates(formulas, loss_elements)
             assembled = self._assemble_candidates(formulas, loss_elements)
         except RdkitUnavailableError:
-            LOGGER.warning("RDKit unavailable; Class 3 cannot synthesise structures.")
+            self._warn_rdkit_unavailable_once("structure synthesis")
             return []
 
-        mutations = self._mutation_candidates(spectrum, formulas, loss_elements)
+        try:
+            mutations = self._mutation_candidates(spectrum, formulas, loss_elements)
+        except RdkitUnavailableError:
+            self._warn_rdkit_unavailable_once("mutation generation")
+            mutations = []
+        except Exception as error:
+            LOGGER.warning(
+                "Class 3 mutation generation failed; continuing without mutations: %s", error
+            )
+            mutations = []
         generated: list[tuple[str, float]] = list(rules) + list(assembled)
-        generated.extend(
-            (smiles, score * self._precursor_gate(smiles, neutral_mass))
-            for smiles, score in mutations
-        )
+        try:
+            generated.extend(
+                (smiles, score * self._precursor_gate(smiles, neutral_mass))
+                for smiles, score in mutations
+            )
+        except RdkitUnavailableError:
+            self._warn_rdkit_unavailable_once("precursor gate")
+        except Exception as error:
+            LOGGER.warning(
+                "Class 3 mutation scoring failed; continuing without mutations: %s", error
+            )
 
         accumulated: dict[str, dict[str, Any]] = {}
         for smiles, score in generated:
@@ -227,7 +262,7 @@ class Class3GenerativeStrategy(MolecularModelPort):
             )
             for entry in ranked
         ]
-        return rank_candidates(
+        return rank_deduped_candidates(
             candidates,
             precursor_mz=spectrum.precursor_mz,
             adduct=spectrum.adduct,
@@ -438,7 +473,9 @@ class Class3GenerativeStrategy(MolecularModelPort):
         self, base_smiles: str, site_index: int, fragment_smiles: str
     ) -> str | None:
         """Bond a fragment to a scaffold site, sanitise, return canonical SMILES."""
-        rdkit = self._chemoinformatics.rdkit
+        rdkit = self._safe_rdkit()
+        if rdkit is None:
+            return None
         try:
             base = rdkit["MolFromSmiles"](base_smiles)
             fragment = rdkit["MolFromSmiles"](fragment_smiles)
@@ -499,7 +536,9 @@ class Class3GenerativeStrategy(MolecularModelPort):
 
     def _single_mutation(self, smiles: str, rng: random.Random) -> str | None:
         """Apply one deterministic single-point RDKit edit to ``smiles``."""
-        rdkit = self._chemoinformatics.rdkit
+        rdkit = self._safe_rdkit()
+        if rdkit is None:
+            return None
         try:
             molecule = rdkit["MolFromSmiles"](smiles)
             if molecule is None:

@@ -35,7 +35,7 @@ from core_engine.application.ports.model import MolecularModelPort
 from core_engine.application.ports.repository import CandidateRepositoryPort
 from core_engine.domain.models.candidate import CandidateMolecule
 from core_engine.domain.models.spectrum import MSSpectrum
-from core_engine.domain.services.candidate_ranking import rank_candidates
+from core_engine.domain.services.candidate_ranking import rank_deduped_candidates
 from core_engine.infrastructure.chemoinformatics.rdkit_adapter import (
     RDKitAdapter,
     RdkitUnavailableError,
@@ -81,6 +81,14 @@ class Class2LibraryStrategy(MolecularModelPort):
             fingerprint_cache if fingerprint_cache is not None else {}
         )
         self._precursor_window_ppm = precursor_window_ppm
+        self._rdkit_warned = False
+
+    def _warn_rdkit_unavailable_once(self) -> None:
+        if not self._rdkit_warned:
+            LOGGER.warning(
+                "RDKit unavailable; Class 2 will skip fingerprint scoring (mass-only fallback)."
+            )
+            self._rdkit_warned = True
 
     # ------------------------------------------------------------------ #
     # MolecularModelPort
@@ -106,7 +114,7 @@ class Class2LibraryStrategy(MolecularModelPort):
                 candidate_bits = self._candidate_fingerprint(candidate.canonical_smiles)
                 tanimoto = self._tanimoto(predicted, candidate_bits, self._fingerprint_bits)
             except RdkitUnavailableError:
-                LOGGER.warning("RDKit unavailable; skipping fingerprint scoring.")
+                self._warn_rdkit_unavailable_once()
                 tanimoto = 0.0
             mass_factor = math.exp(-((error_ppm / self._precursor_tolerance_ppm) ** 2))
             score = self._tanimoto_weight * tanimoto + (1.0 - self._tanimoto_weight) * mass_factor
@@ -122,7 +130,7 @@ class Class2LibraryStrategy(MolecularModelPort):
                 )
             )
 
-        return rank_candidates(
+        return rank_deduped_candidates(
             scored,
             precursor_mz=spectrum.precursor_mz,
             adduct=spectrum.adduct,
@@ -187,6 +195,7 @@ class Class2LibraryStrategy(MolecularModelPort):
                     )
                 )
             except RdkitUnavailableError:
+                self._warn_rdkit_unavailable_once()
                 continue
         return bit_sets
 

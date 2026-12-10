@@ -6,7 +6,7 @@ import pytest
 
 from core_engine.domain.models.adduct import get_adduct
 from core_engine.domain.models.candidate import CandidateMolecule
-from core_engine.domain.services.candidate_ranking import rank_candidates
+from core_engine.domain.services.candidate_ranking import dedupe_by_inchikey14, rank_candidates
 
 
 def _candidate(smiles: str, score: float, exact_mass: float) -> CandidateMolecule:
@@ -103,3 +103,47 @@ def test_ranking_is_deterministic(adduct) -> None:
     assert [candidate.canonical_smiles for candidate in first] == [
         candidate.canonical_smiles for candidate in second
     ]
+
+
+def test_dedupe_by_inchikey14_preserves_highest_score() -> None:
+    candidates = [
+        CandidateMolecule(
+            canonical_smiles="CCO",
+            formula="C2H6O",
+            exact_mass=46.0,
+            inchikey="LFQSCWFLJHTTHZ-UHFFFAOYSA-N",
+            score=0.4,
+        ),
+        CandidateMolecule(
+            canonical_smiles="OCC",
+            formula="C2H6O",
+            exact_mass=46.0,
+            inchikey="LFQSCWFLJHTTHZ-RANDOMXXX-N",
+            score=0.9,
+        ),
+    ]
+    ranked = dedupe_by_inchikey14(candidates)
+    assert len(ranked) == 1
+    assert ranked[0].score == pytest.approx(0.9)
+    assert ranked[0].canonical_smiles == "OCC"
+
+
+def test_dedupe_by_inchikey14_tiebreaks_by_ppm(adduct) -> None:
+    precursor = 201.007276466621
+    far = CandidateMolecule(
+        canonical_smiles="CC",
+        formula="",
+        exact_mass=200.05,
+        inchikey="AAAAAAAAAAAAAA-UHFFFAOYSA-N",
+        score=0.8,
+    )
+    near = CandidateMolecule(
+        canonical_smiles="CC",
+        formula="",
+        exact_mass=200.0,
+        inchikey="AAAAAAAAAAAAAA-BBBBBBBBBB-N",
+        score=0.8,
+    )
+    ranked = dedupe_by_inchikey14([far, near], precursor_mz=precursor, adduct=adduct)
+    assert len(ranked) == 1
+    assert ranked[0].exact_mass == pytest.approx(200.0)
