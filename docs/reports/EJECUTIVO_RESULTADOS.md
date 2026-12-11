@@ -1,4 +1,4 @@
-# 🧪 Reporte Ejecutivo de Resultados y Evaluación Científica
+# Reporte ejecutivo de resultados y evaluaci?n cient?fica
 
 **Proyecto:** Enveda CASMI 2026 — Identification of Molecules from MS/MS Spectra
 **Autor / Equipo:** BadolGM Development Team

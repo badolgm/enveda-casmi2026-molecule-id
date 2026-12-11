@@ -25,7 +25,7 @@ Welcome, AI Agent / Developer! Use this document as the single source of truth t
 2. **Do NOT run Git commands automatically** unless explicitly instructed by the user (no commit/push without explicit approval).
 3. **Quality Gate:** Before declaring any task complete, verify code quality:
    * `python -m black --check src tests config`
-   * `python -m flake8 src tests config` (max-line-length = 100, see `.flake8`)
+   * `python -m flake8 src tests config` (max-line-length = 100, configured in `pyproject.toml` `[tool.flake8]`)
    * `python -m pytest -q` — all tests must pass (currently **101 passed**).
 4. **Do not add emojis to source code** unless the user explicitly requests them.
 5. **Never commit competition data** (`data/raw/*`, `data/processed/*`) or generated artifacts (`outputs/`); the `.gitignore` enforces this.
@@ -40,7 +40,7 @@ Welcome, AI Agent / Developer! Use this document as the single source of truth t
 
 ## 5. Recommended First Steps for a New Session
 
-1. Read `README.md` (project overview) and `MASTERDOC.md` (architecture spec).
+1. Read `../../README.md` (project overview) and `../architecture/MASTERDOC.md` (architecture spec).
 2. Inspect `src/core_engine/application/ports.py` to understand the interfaces.
 3. Check `tests/unit/core_engine/test_class3_ensemble.py` for the expected ensemble behavior.
 4. Run the quality gate from section 3 to confirm a green baseline.

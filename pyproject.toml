@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "black", "flake8", "httpx"]
+dev = ["pytest", "black", "flake8", "Flake8-pyproject", "httpx"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -35,6 +35,11 @@ include = ["core_engine*", "platform_app*"]
 [tool.black]
 line-length = 100
 target-version = ["py310"]
+
+[tool.flake8]
+max-line-length = 100
+extend-ignore = ["E203", "W503"]
+exclude = [".git", ".venv", "__pycache__", "build", "dist", "data", "notebooks", "docs", ".pytest_cache", ".mypy_cache"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

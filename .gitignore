@@ -33,8 +33,7 @@ data/processed/*
 outputs/
 
 # Private personal workspace (local scripts, notes, experiments)
-.private_workspace/*
-!.private_workspace/.gitkeep
+.private_workspace/
 
 # Environment and secrets
 .env

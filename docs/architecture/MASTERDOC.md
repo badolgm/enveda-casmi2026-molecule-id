@@ -100,8 +100,8 @@ blend(predictions)  # -> Top-25 rankeado; claves no reconocidas se descartan
 
 ## 9. Referencias Cruzadas
 
-* `docs/architecture.md` — diagramas ASCII del flujo de datos MS/MS.
-* `docs/api_specs.md` — contrato HTTP de la API REST.
-* `docs/backlog_sprints.md` — backlog ágil y roadmap.
-* `AI_BOOTSTRAP.md` — reglas operativas para agentes IA.
-* `BITACORA.md` — historial cronológico de sprints.
+* [`architecture.md`](architecture.md) — diagramas ASCII del flujo de datos MS/MS.
+* [`api_specs.md`](api_specs.md) — contrato HTTP de la API REST.
+* [`../governance/backlog_sprints.md`](../governance/backlog_sprints.md) — backlog ágil y roadmap.
+* [`../governance/AI_BOOTSTRAP.md`](../governance/AI_BOOTSTRAP.md) — reglas operativas para agentes IA.
+* [`../governance/BITACORA.md`](../governance/BITACORA.md) — historial cronológico de sprints.

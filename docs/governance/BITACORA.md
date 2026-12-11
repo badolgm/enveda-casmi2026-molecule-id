@@ -59,5 +59,5 @@ Score = 0.50 * S_Clase1  +  0.35 * S_Clase2  +  0.15 * S_Clase3
 ## Próximos Sprints (Backlog Potencial)
 
 * [x] Optimización de pesos del ensamble mediante búsqueda de hiperparámetros en validación (Sprint 5).
-* [ ] Incorporación de aprendizaje por re-rankeo (rutas propuestas por `docs/backlog_sprints.md`).
+* [ ] Incorporación de aprendizaje por re-rankeo (rutas propuestas por `backlog_sprints.md`).
 * [ ] Generación de predicciones oficiales para el conjunto completo de prueba (submission Kaggle).
