@@ -26,8 +26,8 @@ Especificación **Clean Architecture** del sistema de identificación molecular 
                               |
 +-----------------------------------------------------------+
 |                   Infrastructure Layer                    |
-|  (Class1 SpectralEntropy, Class2 MorganFP, Class3 De Novo,|
-|   RDKitAdapter, Polars SpectrumRepository)                |
+|  (Class1 SpectralMatching, Class2 Library, Class3 De Novo,|
+|   RDKitAdapter, Polars ParquetSpectrumRepository)         |
 +-----------------------------------------------------------+
 ```
 
@@ -62,11 +62,11 @@ El servicio `SubmissionExporter` valida ambas invariantes (25 candidatos por fil
 
 | Adaptador | Tecnología | Rol |
 |---|---|---|
-| `class1_spectral_entropy.py` | NumPy/Polars | Similitud por entropía espectral de Shannon + coseno modificado, con penalización gaussiana por ppm. |
-| `class2_library.py` | RDKit + Polars | **Morgan Fingerprints 2048-bit (ECFP4)** y llaves MACCS; ranking por Tanimoto vectorizado. |
-| `class3_generative.py` | RDKit | Generación *de novo*: anotación de pérdidas neutras, reevaluación de fórmulas CHNOPS y mutaciones dirigidas. |
+| `class1_spectral_matching.py` | NumPy/Polars | Similitud espectral (entropía de Shannon por defecto o coseno modificado) con penalización gaussiana por ppm del precursor. |
+| `class2_library.py` | RDKit + Polars | **Morgan Fingerprints 2048-bit (ECFP4/radius-2)** y ranking por Tanimoto vectorizado con ventana de precursor. |
+| `class3_generative.py` | RDKit | Generación *de novo*: anotación de pérdidas neutras, reconstrucción CHNOPS y mutaciones dirigidas. |
 | `rdkit_adapter.py` | RDKit | Fingerprints, Tanimoto, canonicalización, dibujo 2D (paleta CPK). |
-| `spectrum_repository.py` | Polars LazyFrame | `pl.scan_parquet(...)` sin carga eager; agrupación por `inchikey14`. |
+| `parquet_spectrum_repository.py` | Polars LazyFrame | `pl.scan_parquet(...)` sin carga eager; acceso por espectro/molécula y listado de IDs. |
 
 ## 6. Servicios Compartidos
 
@@ -96,7 +96,7 @@ blend(predictions)  # -> Top-25 rankeado; claves no reconocidas se descartan
 * **Cómputo:** Polars (lazy), NumPy.
 * **Quimioinformática:** RDKit.
 * **Interfaz:** Streamlit (dashboard), FastAPI (API), Plotly (espectros).
-* **Calidad:** Black 100-col, Flake8, Pytest (101 tests).
+* **Calidad:** Black 100-col, Flake8, Pytest (125 tests verificados localmente).
 
 ## 9. Referencias Cruzadas
 

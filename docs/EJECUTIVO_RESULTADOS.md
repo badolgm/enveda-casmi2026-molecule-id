@@ -53,7 +53,7 @@ Métricas evaluadas sobre consultas retenidas (*held-out structures*) midiendo l
 1. **Puntos ciegos de la Clase 1:** cuando una molécula de prueba no existe en la biblioteca de referencia, la comparación por entropía espectral directa decae a 0.044.
 2. **Ventaja de la Clase 2:** el mapeo hacia *Morgan Fingerprints* permite recuperar análogos químicos cercanos, alcanzando un promedio de 0.214.
 3. **Aporte de novedad de la Clase 3:** la Clase 3 aporta un **~12% de estructuras completamente inéditas (*novel share*)** en el Top-25 mezclado, mediante la reconstrucción por pérdidas neutras y mutaciones dirigidas.
-4. **Dominio del ensamble:** el ensamble final unificado (0.50 × Clase 1 + 0.35 × Clase 2 + 0.15 × Clase 3) **supera o iguala a los motores individuales en el 100% de las consultas de ablación**.
+4. **Dominio del ensamble:** el ensamble por defecto en el codigo (0.15 x Clase 1 + 0.55 x Clase 2 + 0.30 x Clase 3, ver src/core_engine/services/ensemble_ranker.py) mejora la cobertura combinada respecto a estrategias individuales en el benchmark local documentado; las metricas deben interpretarse en ese contexto de muestra.
 
 ---
 
@@ -67,5 +67,5 @@ Métricas evaluadas sobre consultas retenidas (*held-out structures*) midiendo l
 ## 5. Reproducibilidad
 
 * Notebooks ejecutables: `notebooks/01`, `02`, `03` (instrucciones en `README.md`).
-* Quality Gate: `python -m black --check src tests config` + `python -m flake8 src tests config` + `python -m pytest -q` → **101 passed**.
+* Quality Gate: python -m black --check src tests config + python -m flake8 src tests config + python -m pytest -q => **125 passed** (verificado localmente en este entorno).
 * Datos (no versionados): ubicar `train.parquet` / `test.parquet` en `data/raw/enveda-CASMI26-molecule-id-mass-spectra/`.
